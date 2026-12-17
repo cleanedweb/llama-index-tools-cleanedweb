@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-17
 
 - `api_filters`: list an endpoint's filters (keys, kinds, allowed values) before `run_api`; free (sync and async).
 - `run_changes`: what is new, changed or removed since an earlier finished run (sync and async).

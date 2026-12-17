@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "llama-index-tools-cleanedweb"
-version = "0.1.0"
+version = "0.2.0"
 description = "LlamaIndex tool spec for CleanedWeb: find, read and run maintained REST APIs that return structured records from public websites."
 readme = "README.md"
 license = "MIT"
