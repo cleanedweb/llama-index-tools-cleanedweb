@@ -23,7 +23,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Typing :: Typed",
 ]
-dependencies = ["llama-index-core>=0.13.0,<0.15", "cleanedweb>=0.1.0,<1"]
+dependencies = ["llama-index-core>=0.13.0,<0.15", "cleanedweb>=0.4.0,<1"]
 
 [project.urls]
 Homepage = "https://cleanedweb.com/?utm_source=github&utm_medium=llama-index-tools-cleanedweb"

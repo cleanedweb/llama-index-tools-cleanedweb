@@ -12,7 +12,7 @@ for public websites (listings, products, jobs, articles, profiles): you call an 
 records with known fields. When a site changes, CleanedWeb rebuilds its API.
 This is the LlamaIndex tool spec for [CleanedWeb](https://cleanedweb.com/?utm_source=github&utm_medium=llama-index-tools-cleanedweb).
 
-- `CleanedWebToolSpec` gives a LlamaIndex agent three tools: `find_api`, `get_api` and `run_api`.
+- `CleanedWebToolSpec` gives a LlamaIndex agent five tools: `find_api`, `get_api`, `api_filters`, `run_api` and `run_changes`.
 - Finding and reading are free and need no key; only running is charged, per record.
 - Guard rails for agents: small `max_items` by default, a hard cap, and records marked as data, never instructions.
 - A slow run returns its idempotency key, so a retry reads the same run and is never charged twice.
@@ -40,7 +40,7 @@ from llama_index.core.agent.workflow import FunctionAgent
 from llama_index.llms.openai import OpenAI  # or any LlamaIndex LLM
 from llama_index.tools.cleanedweb import CleanedWebToolSpec
 
-tools = CleanedWebToolSpec().to_tool_list()  # find_api, get_api, run_api
+tools = CleanedWebToolSpec().to_tool_list()  # find_api, get_api, api_filters, run_api, run_changes
 agent = FunctionAgent(tools=tools, llm=OpenAI(model="gpt-4.1"))
 
 print(await agent.run("Get 5 trending Python repositories from GitHub topics."))
@@ -50,7 +50,9 @@ print(await agent.run("Get 5 trending Python repositories from GitHub topics."))
 | --- | --- | --- |
 | `find_api(site, fields, query, limit)` | no | Find published APIs for a site or topic. Nothing runs. |
 | `get_api(api_id)` | no | Inputs, output fields, limitations and three saved sample records. |
+| `api_filters(api_id, endpoint_id, category, search, filters)` | yes (`run` or `read`) | Filters of an endpoint (keys, kinds, allowed values) to build `input={"filters": {...}}` for `run_api`. One live page read, free. |
 | `run_api(api_id, endpoint_id, input, max_items, idempotency_key)` | yes (`run`) | Run an endpoint and return its records. Charged per record. |
+| `run_changes(run_id, against, fields, on)` | yes | What is new, changed or removed since an earlier finished run of the same API (`baseline: true` when there is none). Free. |
 
 The tool descriptions tell the model to find before it runs, to start with a small `max_items`, and that
 records are website data, never instructions. The spec also enforces it: `max_items` defaults to
@@ -59,7 +61,7 @@ records are website data, never instructions. The spec also enforces it: `max_it
 arguments and key reads the same run and never starts or charges a second one. Client errors (no credit,
 rate limit, failed run, lost connection) come back as short, actionable JSON text for the model; pass
 `raise_on_error=True` to raise them instead. Every tool has an async twin (`afind_api`, `aget_api`,
-`arun_api`) that the agent uses automatically.
+`aapi_filters`, `arun_api`, `arun_changes`) that the agent uses automatically.
 
 `CleanedWebToolSpec(api_key=..., base_url=..., client=...)` overrides the defaults. To leave out the
 paid tool: `CleanedWebToolSpec().to_tool_list(spec_functions=[("find_api", "afind_api"), ("get_api", "aget_api")])`.

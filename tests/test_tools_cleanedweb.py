@@ -26,6 +26,44 @@ from .conftest import (
 )
 
 ARGS = {"api_id": API_ID, "endpoint_id": ENDPOINT_ID}
+FILTERS_URL = f"{RUN_BASE}/filters"
+CHANGES_URL = f"https://api.cleanedweb.com/v1/runs/{RUN_ID}/changes"
+FILTERS_BODY = {
+    "category": {"value": "cameras", "label": "Cameras", "path": ["cameras"], "children": []},
+    "filters": [
+        {
+            "key": "brand",
+            "label": "Brand",
+            "kind": "list",
+            "multiple": True,
+            "values": [{"value": "leica", "label": "Leica", "count": 4}],
+        },
+        {"key": "model", "label": "Model", "kind": "list", "depends_on": ["brand"], "values": None},
+        {"key": "price", "label": "Price", "kind": "range", "range": {"min": 1, "max": 900, "unit": "USD"}},
+    ],
+    "total": 40,
+    "as_of": "2026-12-17T10:00:00Z",
+    "source": "live",
+}
+CHANGES_BODY = {
+    "run_id": RUN_ID,
+    "against": "f" * 32,
+    "source_id": "s",
+    "identity": ["url"],
+    "baseline": False,
+    "removed_checked": True,
+    "counts": {"new": 1, "changed": 1, "removed": 0, "unchanged": 3},
+    "events": [
+        {"type": "new", "key": {"url": "u1"}, "title": "One", "url": "u1", "summary": "New: One"},
+        {
+            "type": "changed",
+            "key": {"url": "u2"},
+            "title": "Two",
+            "summary": "price 1 to 2",
+            "changes": [{"field": "price", "before": 1, "after": 2}],
+        },
+    ],
+}
 
 
 def _mock_catalog() -> None:
@@ -45,9 +83,15 @@ def test_class() -> None:
     assert BaseToolSpec in CleanedWebToolSpec.__mro__
 
 
-def test_to_tool_list_has_three_tools_with_schemas_and_usage_rules() -> None:
+def test_to_tool_list_has_five_tools_with_schemas_and_usage_rules() -> None:
     tools = CleanedWebToolSpec(api_key="k").to_tool_list()
-    assert [t.metadata.name for t in tools] == ["find_api", "get_api", "run_api"]
+    assert [t.metadata.name for t in tools] == [
+        "find_api",
+        "get_api",
+        "api_filters",
+        "run_api",
+        "run_changes",
+    ]
     assert all(isinstance(t, BaseTool) for t in tools)
     by_name = {t.metadata.name: t for t in tools}
     assert "BEFORE" in " ".join((by_name["find_api"].metadata.description or "").split())
@@ -58,6 +102,15 @@ def test_to_tool_list_has_three_tools_with_schemas_and_usage_rules() -> None:
     assert {"api_id", "endpoint_id", "input", "max_items", "idempotency_key"} <= set(schema["properties"])
     assert schema["required"] == ["api_id", "endpoint_id"]
     assert by_name["run_api"].metadata.fn_schema is not None
+    filters_description = " ".join((by_name["api_filters"].metadata.description or "").split())
+    for needle in ("BEFORE run_api", 'input={"filters"', "nothing runs"):
+        assert needle in filters_description
+    filters_schema = by_name["api_filters"].metadata.get_parameters_dict()
+    assert {"api_id", "endpoint_id", "category", "search", "filters"} <= set(filters_schema["properties"])
+    assert filters_schema["required"] == ["api_id", "endpoint_id"]
+    changes_schema = by_name["run_changes"].metadata.get_parameters_dict()
+    assert {"run_id", "against", "fields", "on"} <= set(changes_schema["properties"])
+    assert changes_schema["required"] == ["run_id"]
     # async twins are attached
     assert all(getattr(t, "async_fn", None) is not None for t in tools)
 
@@ -179,3 +232,107 @@ def test_raise_on_error() -> None:
 def test_api_key_is_not_in_repr(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLEANEDWEB_API_KEY", "super-secret")
     assert "super-secret" not in repr(CleanedWebToolSpec())
+
+
+@respx.mock
+def test_api_filters_sends_query_and_formats_the_result() -> None:
+    route = respx.get(FILTERS_URL).mock(return_value=httpx.Response(200, json=FILTERS_BODY))
+    out = _loads(
+        CleanedWebToolSpec(api_key="k").api_filters(
+            **ARGS, category="cameras", search="leica", filters={"brand": ["leica"]}
+        )
+    )
+    params = dict(route.calls[0].request.url.params)
+    assert params == {"category": "cameras", "search": "leica", "filters": '{"brand":["leica"]}'}
+    by_key = {f["key"]: f for f in out["filters"]}
+    assert by_key["brand"]["values"] == [{"value": "leica", "label": "Leica", "count": 4}]
+    assert by_key["model"]["values"] is None and by_key["model"]["depends_on"] == ["brand"]
+    assert by_key["price"]["range"] == {"min": 1, "max": 900, "unit": "USD"}
+    assert out["total"] == 40 and out["as_of"] == "2026-12-17T10:00:00Z"
+    assert out["category"]["value"] == "cameras" and 'input={"filters"' in out["next"]
+
+
+@respx.mock
+async def test_api_filters_async_and_omits_unset_query() -> None:
+    route = respx.get(FILTERS_URL).mock(return_value=httpx.Response(200, json=FILTERS_BODY))
+    out = _loads(await CleanedWebToolSpec(api_key="k").aapi_filters(**ARGS))
+    assert dict(route.calls[0].request.url.params) == {} and len(out["filters"]) == 3
+
+
+@respx.mock
+def test_api_filters_surfaces_valid_options_on_refusal() -> None:
+    respx.get(FILTERS_URL).mock(
+        return_value=httpx.Response(
+            422,
+            json={
+                "error": {
+                    "code": "filter_value_unknown",
+                    "message": "Unknown value",
+                    "details": {"nearest": ["Leica"]},
+                }
+            },
+        )
+    )
+    error = _loads(CleanedWebToolSpec(api_key="k").api_filters(**ARGS, filters={"brand": "Leika"}))["error"]
+    assert "Unknown value" in error and "Leica" in error
+    respx.get(FILTERS_URL).mock(
+        return_value=httpx.Response(
+            404, json={"error": {"code": "category_filters_unavailable", "message": "No category filters."}}
+        )
+    )
+    assert "No category filters" in _loads(CleanedWebToolSpec(api_key="k").api_filters(**ARGS))["error"]
+
+
+@respx.mock
+def test_api_filters_caps_long_value_lists() -> None:
+    values = [{"value": n, "label": f"v{n}"} for n in range(80)]
+    body = {"filters": [{"key": "city", "kind": "list", "values": values, "values_total": 300}]}
+    respx.get(FILTERS_URL).mock(return_value=httpx.Response(200, json=body))
+    city = _loads(CleanedWebToolSpec(api_key="k").api_filters(**ARGS))["filters"][0]
+    assert len(city["values"]) == 50 and city["values_total"] == 300
+
+
+@respx.mock
+def test_run_changes_sends_joined_query_and_formats_events() -> None:
+    route = respx.get(CHANGES_URL).mock(return_value=httpx.Response(200, json=CHANGES_BODY))
+    out = _loads(
+        CleanedWebToolSpec(api_key="k").run_changes(
+            RUN_ID, against="f" * 32, fields=["price", "stock"], on=["new", "changed"]
+        )
+    )
+    assert dict(route.calls[0].request.url.params) == {
+        "against": "f" * 32,
+        "fields": "price,stock",
+        "on": "new,changed",
+    }
+    assert out["baseline"] is False and out["counts"]["new"] == 1
+    assert [e["type"] for e in out["events"]] == ["new", "changed"]
+    assert out["events"][1]["changes"] == [{"field": "price", "before": 1, "after": 2}]
+
+
+@respx.mock
+async def test_run_changes_async_baseline_has_no_events() -> None:
+    body = {"run_id": RUN_ID, "baseline": True, "events": []}
+    route = respx.get(CHANGES_URL).mock(return_value=httpx.Response(200, json=body))
+    out = _loads(await CleanedWebToolSpec(api_key="k").arun_changes(RUN_ID))
+    assert dict(route.calls[0].request.url.params) == {}
+    assert out["baseline"] is True and out["events"] == [] and "run_api" in out["message"]
+
+
+@respx.mock
+def test_run_changes_caps_events_and_reports_errors() -> None:
+    events = [{"type": "new", "key": {"url": str(n)}, "summary": "s"} for n in range(40)]
+    route = respx.get(CHANGES_URL).mock(
+        return_value=httpx.Response(200, json={**CHANGES_BODY, "events": events})
+    )
+    spec = CleanedWebToolSpec(api_key="k")
+    out = _loads(spec.run_changes(RUN_ID))
+    assert len(out["events"]) == 25 and out["events_total"] == 40
+    route.mock(return_value=httpx.Response(404, json={"detail": "run not found"}))
+    assert "run not found" in _loads(spec.run_changes(RUN_ID))["error"]
+
+
+@respx.mock
+def test_run_api_result_exposes_run_id_for_run_changes() -> None:
+    respx.post(f"{RUN_BASE}/run").mock(return_value=httpx.Response(200, json=final_body()))
+    assert _loads(CleanedWebToolSpec(api_key="k").run_api(**ARGS))["run_id"] == RUN_ID
