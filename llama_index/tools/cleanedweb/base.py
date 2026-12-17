@@ -214,14 +214,14 @@ class CleanedWebToolSpec(BaseToolSpec):
         filters: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
-        List the filters of a CleanedWeb API endpoint (category, brand, price range, toggles...) with
-        their keys, kinds and allowed values. Call it BEFORE run_api when the endpoint's inputs
-        include filters (find_api marks those). Free: one live page read, nothing runs and nothing is
-        charged. Then pass the chosen filters as `input={"filters": {key: value}}` to run_api. A value
-        may be a code or a label, a list for several, `{"min": 1, "max": 5}` for a range, or `true`
-        for a toggle. A filter whose `values` is null depends on others: call again with those
-        chosen in `filters` to read its values. On a refusal the error lists the valid keys or
-        nearest values.
+        List the filters of a CleanedWeb API endpoint (category, brand, price range, toggles...)
+        with their keys, kinds and allowed values. Call it BEFORE run_api when the endpoint's inputs
+        include filters (get_api lists a `filters` input). Free: one live page read, nothing runs
+        and nothing is charged. Then pass the chosen filters as `input={"filters": {key: value}}` to
+        run_api. A value may be a code or a label, a list for several, `{"min": 1, "max": 5}` for a
+        range, or `true` for a toggle. A filter whose `values` is null depends on others: call again
+        with those chosen in `filters` to read its values. On a refusal the error lists the valid
+        keys or nearest values.
 
         Args:
             api_id: The api_id from find_api.
